@@ -1,0 +1,12 @@
+Null values show up as 'None' in reports
+
+Tracker: APP-3
+Type: bug
+
+SUMMARY
+When a value is missing, the report shows the word "None". That is a Python term, and it means nothing to users.
+Show "n/a" instead.
+
+DONE WHEN
+- A missing value shows as "n/a" in reports.
+- Once the CSV export exists (APP-1), it shows "n/a" there too.

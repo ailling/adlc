@@ -1,0 +1,62 @@
+version: '3'
+
+# Tidying up git on your own computer. Nothing here changes GitHub.
+
+tasks:
+  # A branch goes only if its work is safe somewhere else. "git branch --merged" is not enough to know that: a squash makes a new commit, so
+  # git thinks that the branch was never merged. GitHub knows, so we ask for merged pull requests with exactly this last commit.
+  git:prune:
+    desc: "After merging: remove the local branches that are merged, and their worktrees. Only shows what it would do; to do it: task git:prune YES=1"
+    set: [nounset, pipefail]
+    cmds:
+      - |
+        git fetch -q --prune origin || { echo "cannot reach GitHub, so nothing was removed"; exit 1; }
+        pulls="$(gh pr list --state merged --limit 500 --json number,headRefName,headRefOid --jq '.[] | "\(.headRefName) \(.headRefOid) \(.number)"')" || { echo "gh cannot ask GitHub what was merged, so nothing was removed: see gh auth status"; exit 1; }
+        current="$(git branch --show-current)"
+        first="$(git worktree list --porcelain | sed -n '1s/^worktree //p')"
+        yes="{{.YES}}"
+        found=0
+
+        for branch in $(git for-each-ref --format='%(refname:short)' refs/heads); do
+          case "$branch" in main|dev|archive/*) continue ;; esac  # never these
+          commit="$(git rev-parse "refs/heads/$branch")"
+          folder="$(git worktree list --porcelain | awk -v b="branch refs/heads/$branch" '/^worktree / { f = substr($0, 10) } $0 == b { print f }')"
+
+          # is the work somewhere else?
+          why=""
+          pull="$(printf '%s\n' "$pulls" | awk -v b="$branch" -v c="$commit" '$1 == b && $2 == c { print $3; exit }')"
+          if [ -n "$pull" ]; then why="pull request #$pull is merged"; fi
+          for base in main dev; do
+            if [ -z "$why" ] && git merge-base --is-ancestor "$commit" "refs/remotes/origin/$base" 2>/dev/null; then why="all its commits are on $base"; fi
+          done
+
+          keep=""
+          if [ -z "$why" ]; then keep="not merged, or it has newer commits"
+          elif [ "$branch" = "$current" ]; then keep="you are on it"
+          elif git show-ref -q --verify "refs/remotes/origin/$branch"; then keep="it is still on GitHub"
+          elif [ -n "$folder" ] && [ "$folder" = "$first" ]; then keep="it is open in $folder"
+          elif [ -n "$folder" ] && [ -z "$pull" ] && git rev-list --first-parent origin/main $(git rev-parse -q --verify origin/dev) | grep -qx "$commit"; then keep="just started: its worktree has no commits yet"
+          elif [ -n "$folder" ] && [ -n "$(git -C "$folder" status --porcelain)" ]; then keep="its worktree has work that is not committed: $folder"
+          elif [ -n "$folder" ] && [ -n "$(find "$folder" -maxdepth 1 -name '.env*')" ]; then keep="its worktree has a .env file, which git would delete without asking: $folder"
+          else
+            case "$folder" in
+              */worktree-agent1|*/worktree-agent2)
+                # the pictures of the walkthrough read the history of these folders, up to its last step
+                if ! git rev-parse -q --verify refs/tags/v1.4.0-dev.2 >/dev/null; then keep="the walkthrough still needs its worktree"; fi ;;
+            esac
+          fi
+          if [ -n "$keep" ]; then echo "keep    $branch: $keep"; continue; fi
+
+          found=$((found + 1))
+          if [ "$yes" != 1 ]; then
+            echo "remove  $branch: $why${folder:+, with its worktree $folder}"
+            continue
+          fi
+          if [ -n "$folder" ] && ! git worktree remove "$folder"; then echo "keep    $branch: git did not remove its worktree"; continue; fi
+          # -D, because git does not recognise a squash. The check above has shown that nothing is lost
+          if git branch -q -D "$branch"; then echo "removed $branch (it was $(git rev-parse --short "$commit")): $why"; fi
+        done
+
+        if [ "$yes" = 1 ]; then git worktree prune
+        elif [ "$found" -gt 0 ]; then echo "nothing was removed yet. To do it: task git:prune YES=1"
+        else echo "nothing to remove"; fi

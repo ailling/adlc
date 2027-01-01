@@ -1,0 +1,48 @@
+version: '3'
+
+# Pull requests: write the description, and check the version. The work is in scripts/pull_request.py; guide/versioning.md says why.
+
+tasks:
+  pr:
+    desc: "Open a pull request for this branch: asks for what it cannot find (or give -- --why, --what, --checked, --risk; --dry-run only prints). Run it again to update the commits"
+    cmds:
+      - "{{.PY}} scripts/pull_request.py open {{.CLI_ARGS}}"
+
+  pr:summary:
+    desc: "Print the commits, a count per type and the version, to paste into a pull request: task pr:summary [-- branch --base dev]"
+    cmds:
+      - "{{.PY}} scripts/pull_request.py summary {{.CLI_ARGS}}"
+
+  pr:check:
+    desc: "For the reviewer: work out the version of an open pull request again, from GitHub: task pr:check -- <branch>"
+    cmds:
+      - "{{.PY}} scripts/pull_request.py check {{.CLI_ARGS}}"
+
+  # A setting of this repo on GitHub, so a copy of the template has its own. It counts for every branch that a pull request comes from, also
+  # dev. Leave it off while you play the walkthrough: there you delete the branches yourself, and those commands fail if they are gone.
+  pr:auto-delete:
+    desc: "Show whether GitHub deletes a branch after its pull request is merged. To switch: task pr:auto-delete:on, or :off"
+    set: [errexit, nounset]
+    cmds:
+      - |
+        case "{{.TO | default .CLI_ARGS}}" in
+          on) gh repo edit --delete-branch-on-merge=true >/dev/null ;;
+          off) gh repo edit --delete-branch-on-merge=false >/dev/null ;;
+          "") ;;
+          *) echo "usage: task pr:auto-delete, task pr:auto-delete:on, or task pr:auto-delete:off"; exit 1 ;;
+        esac
+        now="$(gh repo view --json nameWithOwner,deleteBranchOnMerge --jq '.nameWithOwner + " " + (if .deleteBranchOnMerge then "on" else "off" end)')"
+        echo "delete branches on GitHub after a merge: ${now#* } (${now% *})"
+        case "$now" in */adlc-walkthrough\ on) echo "warning: the walkthrough deletes its branches itself. Switch this off until you have finished it: task pr:auto-delete:off" ;; esac
+
+  pr:auto-delete:on:
+    desc: "From now on GitHub deletes a branch when its pull request is merged"
+    cmds:
+      - task: pr:auto-delete
+        vars: {TO: "on"}
+
+  pr:auto-delete:off:
+    desc: "From now on merged branches stay on GitHub until someone deletes them"
+    cmds:
+      - task: pr:auto-delete
+        vars: {TO: "off"}

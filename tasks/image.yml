@@ -1,0 +1,71 @@
+version: '3'
+
+# The Docker image of the app. guide/pipeline.md says why it works like this.
+
+tasks:
+  image:run:
+    desc: "Build the image of the files in this folder and run it on http://localhost:8000. It stays on this computer"
+    cmds:
+      - docker build -q -t adlc:local app >/dev/null
+      - docker run --rm -it -p 127.0.0.1:8000:8000 adlc:local
+
+  # One image per set of files. The name files-<id> is git's own id for all files of a commit, so two commits with the same files find the
+  # same image. That is how 1.3.0 becomes the very image that was tested as 1.3.0-rc.2, although the merge into main is a new commit.
+  image:publish:
+    desc: "For GitHub, after task tag: put the image of this commit on ghcr.io, named after its version tags"
+    set: [errexit, nounset, pipefail]
+    cmds:
+      - |
+        versions="$(git tag --points-at HEAD --list 'v[0-9]*' | sed 's/^v//')"
+        if [ -z "$versions" ]; then echo "this commit has no version tag, so it gets no image"; exit 0; fi
+        if [ -z "${GITHUB_TOKEN:-}" ]; then echo "only GitHub publishes images: see the job image in .github/workflows/ci.yml"; exit 1; fi
+
+        image="ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+        same="$image:files-$(git rev-parse 'HEAD^{tree}')"
+        # the login goes through a variable and not through "docker login", which would replace your own login if this is your computer
+        login="$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '\n')"
+        export DOCKER_AUTH_CONFIG="{\"auths\":{\"${image%%/*}\":{\"auth\":\"$login\"}}}"
+
+        # is there an image with this name? Any other problem than "no" stops here: building again could give one version two images
+        exists() {
+          for try in 1 2 3; do
+            if answer="$(docker buildx imagetools inspect "$1" 2>&1)"; then return 0; fi
+            case "$answer" in
+              *"not found"*) return 1 ;;
+              # there is no package yet, or the registry refuses for a moment: only believe it the third time
+              *denied*|*orbidden*) if [ "$try" -lt 3 ]; then sleep 3; fi ;;
+              *) echo "$answer"; exit 1 ;;
+            esac
+          done
+          return 1
+        }
+
+        if exists "$same"; then
+          how="an image of these files was there already, so nothing was built"
+        else
+          how="built now"
+          # push it under all its names at once: adding a name just after a push is what the registry can refuse
+          names="-t $same"
+          for v in $versions; do if ! exists "$image:$v"; then names="$names -t $image:$v"; fi; done
+          # a builder of our own, because the standard one cannot always build for two kinds of computer
+          trap 'docker buildx rm -f adlc-image >/dev/null 2>&1 || true' EXIT
+          docker buildx rm -f adlc-image >/dev/null 2>&1 || true
+          docker buildx create --name adlc-image --driver docker-container >/dev/null
+          docker buildx build --builder adlc-image --platform linux/amd64,linux/arm64 --provenance=false --push \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+            $names app
+        fi
+
+        # a version never moves to another image
+        for v in $versions; do
+          if ! exists "$image:$v"; then
+            # an image that was there already gets one more name. The registry can refuse this for a moment ("403 Forbidden"). It only adds a name, so trying again is safe
+            for try in 1 2 3; do
+              if docker buildx imagetools create -t "$image:$v" "$same"; then break; fi
+              if [ "$try" = 3 ]; then echo "the registry refused the name $v three times"; exit 1; fi
+              echo "the registry refused the name $v. Trying again"; sleep 5
+            done
+          fi
+          echo "$image:$v  $(docker buildx imagetools inspect "$image:$v" --format '{{"{{"}}.Manifest.Digest{{"}}"}}')  ($how)"
+        done

@@ -1,0 +1,338 @@
+version: '3'
+
+# Tasks that play the walkthrough. It all happens in one GitHub repo and one folder: adlc-walkthrough, your copy of the template.
+# The human works in that folder; each agent has a git worktree in it, worktree-agent1 and worktree-agent2, which git ignores.
+# Every setup task is safe to run again: it only makes what is missing. Only walkthrough:new, walkthrough:remove and linear:reset delete something, and they ask first.
+
+vars:
+  # app/backlog.txt at the start of the story
+  START: |-
+    💡 CSV export is an idea (APP-1).
+    💡 Excel export is an idea (APP-2).
+    🐛 Null values show up as 'None' in reports (APP-3).
+    🔥 Late records are dropped on ingest (APP-4).
+
+tasks:
+  walkthrough:new:
+    desc: "Make a fresh copy of the template to play the walkthrough in, ../adlc-walkthrough. Clears away an old one first, after asking you. The checks run on this computer; on GitHub's with -- github"
+    interactive: true  # it asks you something
+    dotenv: ['.env']  # LINEAR_TEAM_KEY, see walkthrough/linear.md
+    set: [errexit, nounset, pipefail]
+    cmds:
+      - |
+        case "{{.CLI_ARGS}}" in ""|github) ;; *) echo "usage: task walkthrough:new, or task walkthrough:new -- github to run the checks on GitHub's computers"; exit 1 ;; esac
+        if ! printf '%s' "${LINEAR_TEAM_KEY:-APP}" | grep -qxE '[A-Z][A-Z0-9]*'; then
+          echo "LINEAR_TEAM_KEY in .env has to be the identifier of your team in Linear, in capitals, such as APP. Nothing was changed"; exit 1
+        fi
+      - task: walkthrough:remove
+      - |
+        linear="${LINEAR_API_KEY:-}"
+        unset GH_DELETE_TOKEN LINEAR_API_KEY  # the tools that are installed below have no business with these
+        key="${LINEAR_TEAM_KEY:-APP}"
+        template="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
+        repo="$(gh api user --jq .login)/adlc-walkthrough"
+        copy="$(dirname "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")")/adlc-walkthrough"
+        echo "making $repo, a private copy of $template"
+        gh repo create "$repo" --template "$template" --private >/dev/null
+        # GitHub fills a new copy a moment after it has made it
+        for i in $(seq 20); do if gh api "repos/$repo/contents/Taskfile.yml" >/dev/null 2>&1; then break; fi; sleep 2; done
+        # the deploys of the copy move the tickets, so GitHub needs the key. It keeps it as a secret of this one repo, and shows it to nobody
+        if [ -n "$linear" ]; then printf %s "$linear" | gh secret set LINEAR_API_KEY --repo "$repo" >/dev/null; echo "its deploys can move the tickets in Linear"; fi
+        gh repo clone "$repo" "$copy" -- -q
+        cd "$copy"
+        # the files say APP-1. Give the whole copy the ids of your own team, so that every command in the guide can still be pasted as it is
+        if [ "$key" != APP ]; then
+          git grep -lzw APP -- . ':!plans' ':!walkthrough/linear.md' | xargs -0 perl -pi -e "s/\\bADL\\b/$key/g"
+          git commit -qam "chore: use the ticket ids of the linear team $key"
+          git push -q origin HEAD
+          echo "the tickets are called $key-1 to $key-5"
+        fi
+        if [ -d ../adlc-work-log ]; then cp -R ../adlc-work-log/. work-log/; echo "brought back the work logs from adlc-work-log"; fi
+        echo "installing its tools, and testing it: about a minute"
+        task setup >/dev/null
+        task test
+        # only on this computer do the environments stay up, so that you can open them
+        if [ "{{.CLI_ARGS}}" = github ]; then runner=""; else task setup:runner >/dev/null; task ci:runner:local >/dev/null; runner=yes; fi
+        echo
+        echo "Done. What you do now:"
+        echo
+        if [ -n "$runner" ]; then
+          echo "  - Start Docker, if it is not running."
+          echo "  - In a second terminal, and leave it open:"
+          echo "      cd $copy && task runner:walkthrough"
+          echo "    The checks and the environments run on this computer. Rather on GitHub's? Then instead: cd $copy && task ci:runner:github"
+        fi
+        echo "  - In this terminal, to play it with Claude:"
+        echo "      cd $copy && claude"
+        echo "    and there: /walkthrough, or /walkthrough all, or /walkthrough all-gated to make the decisions yourself, in Linear"
+        echo "  - To type the commands yourself, go to step 0 in walkthrough/steps-by-hand.md"
+        echo "  - With Linear? Before step 0, in Claude: /mcp to log in, and /import-tickets. More in walkthrough/linear.md"
+
+  # The login of gh cannot delete a repo, and Claude uses it too. So this takes a token of its own, GH_DELETE_TOKEN in .env. Without one it
+  # says what to click, and waits until that is done. guide/setup.md, "Log in to GitHub"
+  walkthrough:remove:
+    desc: "Remove the copy that you played the walkthrough in: its repo and images on GitHub, its folders and its environments here. Asks you first"
+    interactive: true
+    dotenv: ['.env']
+    set: [errexit, nounset, pipefail]
+    cmds:
+      - |
+        stop() { echo "$1"; exit 1; }
+        main="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+        case "$(git remote get-url origin 2>/dev/null || true)" in
+          */adlc|*/adlc.git) ;;
+          *) stop "run this in the folder adlc, not in the copy: the copy is what goes away" ;;
+        esac
+        copy="$(dirname "$main")/adlc-walkthrough"
+        account="$(gh api user --jq .login)"
+        repo="$account/adlc-walkthrough"
+        package="users/$account/packages/container/adlc-walkthrough"
+        token="${GH_DELETE_TOKEN:-}"
+
+        # is it there? yes, no, or what went wrong
+        there() {
+          if answer="$(gh api "$1" --jq .name 2>&1)"; then echo yes; else
+            case "$answer" in *"HTTP 404"*) echo no ;; *) echo "$answer" | tail -1 ;; esac
+          fi
+        }
+
+        # first look at everything. Nothing is deleted before you have said yes
+        found=""; has_repo="$(there "repos/$repo")"; has_images="$(there "$package")"
+        case "$has_repo" in
+          yes)
+            # GitHub also answers for a repo that you gave another name since then. That one is not ours
+            made="$(gh api "repos/$repo" --jq '.full_name + " " + (.template_repository.name // "nothing")')"
+            if [ "$made" != "$repo adlc" ]; then stop "github.com/$repo is not a copy of the template adlc (GitHub says: $made). Nothing was deleted"; fi
+            found="$found
+          - on GitHub: the repo $repo, with its pull requests, issues and releases" ;;
+          no) ;;
+          *) stop "cannot look on GitHub: $has_repo" ;;
+        esac
+        case "$has_images" in
+          yes) found="$found
+          - on GitHub: its Docker images" ;;
+          no) ;;
+          *) found="$found
+          - on GitHub: its Docker images, if there are any. Your login may not look" ;;
+        esac
+        if [ -e "$copy" ]; then
+          case "$(git -C "$copy" remote get-url origin 2>/dev/null || true)" in
+            */adlc-walkthrough|*/adlc-walkthrough.git) ;;
+            *) stop "$copy is not a copy of the template. Nothing was deleted" ;;
+          esac
+          changed="$(for f in "$copy" "$copy"/worktree-agent*; do if [ -d "$f" ]; then git -C "$f" status --porcelain; fi; done | wc -l | tr -d ' ')"
+          found="$found
+          - here: $copy ($changed files in it are not committed)"
+        fi
+        if [ -e "$copy-runner" ]; then found="$found
+          - here: its runner, $copy-runner"; fi
+        containers="$(docker ps -a --format '{{"{{"}}.Names{{"}}"}}' 2>/dev/null | grep -xE 'adlc-walkthrough-(integration|qa|uat|production)(-before)?' || true)"
+        if [ -n "$containers" ]; then found="$found
+          - here: its environments: $(echo $containers)"; fi
+        if [ -z "$found" ]; then echo "there is no old copy to remove"; exit 0; fi
+
+        echo "This removes:$found"
+        echo
+        if [ ! -t 0 ]; then stop "Nothing was deleted: only a person can say yes to this, in a terminal"; fi
+        logs="$(ls "$copy/work-log" 2>/dev/null | grep -E '^[0-9]{4}-' || true)"
+        keep=""
+        if [ -n "$logs" ]; then
+          printf 'Its work logs (%s) go too. Keep them in %s? [y/N] ' "$(echo $logs)" "$(dirname "$main")/adlc-work-log"
+          read -r keep
+        fi
+        echo "It cannot be undone. Close Claude Code in that folder first."
+        printf 'Type adlc-walkthrough to go on: '
+        read -r answer
+        if [ "$answer" != adlc-walkthrough ]; then stop "Nothing was deleted"; fi
+        case "$keep" in y*|Y*)
+          mkdir -p "$copy/../adlc-work-log"
+          for run in $logs; do cp -R "$copy/work-log/$run" "$copy/../adlc-work-log/"; done
+          echo "kept: the work logs" ;;
+        esac
+
+        if pgrep -f "$copy-runner/bin/Runner.Listener" >/dev/null; then
+          echo "The runner is still running. Press Ctrl+C in its terminal: this waits for it"
+          while pgrep -f "$copy-runner/bin/Runner.Listener" >/dev/null; do sleep 1; done
+        fi
+
+        # delete it with the token, or say what to click. Either way, go on when GitHub says that it is gone
+        remove() {  # name, where to look, what to delete, page, button
+          if [ -n "$token" ]; then
+            if error="$(GH_TOKEN="$token" gh api -X DELETE "$3" 2>&1)"; then error=""; else echo "GH_DELETE_TOKEN could not delete $1: $(echo "$error" | tail -1)"; fi
+          else error="no token"; fi
+          if [ -n "$error" ]; then
+            echo "Delete $1 yourself:"
+            echo "  1. open $4"
+            echo "  2. choose '$5' at the bottom"
+            echo "This waits, and goes on by itself when it is gone. Ctrl+C stops it"
+          fi
+          while [ "$(there "$2")" != no ]; do sleep 2; done
+          echo "gone: $1"
+        }
+        if [ "$has_repo" = yes ]; then remove "the repo" "repos/$repo" "repos/$repo" "https://github.com/$repo/settings" "Delete this repository"; fi
+        images="https://github.com/users/$account/packages/container/adlc-walkthrough/settings"
+        case "$has_images" in
+          yes) remove "the images" "$package" user/packages/container/adlc-walkthrough "$images" "Delete this package" ;;
+          no) ;;
+          *)
+            echo "Open $images"
+            echo "  'Not found' there means that there are none. Otherwise choose 'Delete this package' at the bottom"
+            printf 'Then press Enter: '
+            read -r answer ;;
+        esac
+
+        if [ -n "$containers" ]; then docker rm -f $containers >/dev/null; echo "gone: the environments"; fi
+        if [ -e "$copy-runner" ]; then rm -rf "$copy-runner"; echo "gone: the runner"; fi
+        if [ -e "$copy" ]; then rm -rf "$copy"; echo "gone: the folder"; fi
+
+  setup:linear:
+    desc: "Set up a Linear team for the walkthrough, and check that GitHub is connected: task setup:linear -- APP (safe to run again). --dry-run only looks; a name behind it makes a new team: -- APP 'Application Team'"
+    dotenv: ['.env']  # LINEAR_API_KEY, and LINEAR_TEAM_KEY for when you give no identifier. See walkthrough/linear.md
+    cmds:
+      - "{{.PY}} scripts/linear.py {{.CLI_ARGS}}"
+
+  linear:reset:
+    desc: "Replace the Linear team of the walkthrough by an empty one, without its board and tickets, to start over: task linear:reset -- APP. Asks you first; --dry-run only looks"
+    interactive: true  # it asks you something
+    dotenv: ['.env']
+    cmds:
+      - "{{.PY}} scripts/linear.py --reset {{.CLI_ARGS}}"
+
+  # /walkthrough all-gated uses these two, in the copy. The key stays in one place: the .env of the folder adlc, next to the copy
+  linear:ask:
+    desc: "Ask a person for a decision, as a ticket in Linear: task linear:ask -- uat-1.3.0-rc.2 --advice-file <file> --link <address>. The names are in walkthrough/decisions.md (safe to run again)"
+    dotenv: ['.env', '../adlc/.env']
+    cmds:
+      - "{{.PY}} scripts/decisions.py ask {{.CLI_ARGS}}"
+
+  linear:wait:
+    desc: "Wait until a person has answered that ticket in a comment, and show the answer: task linear:wait -- uat-1.3.0-rc.2 (--minutes 5 to wait shorter)"
+    dotenv: ['.env', '../adlc/.env']
+    cmds:
+      - "{{.PY}} scripts/decisions.py wait {{.CLI_ARGS}}"
+
+  setup:walkthrough:
+    desc: "Walkthrough step 0, human: get this copy ready for the story: the tag v1.2.4, the branch dev, and the tools (safe to run again)"
+    set: [errexit, nounset, pipefail]
+    cmds:
+      - |
+        stop() { echo "$1"; exit 1; }
+        url="$(git remote get-url origin 2>/dev/null || true)"
+        case "$url" in
+          */adlc-walkthrough|*/adlc-walkthrough.git) ;;
+          *) stop "this is not your copy adlc-walkthrough, but ${url:-a folder without a GitHub repo}. Make the copy first: walkthrough/README.md" ;;
+        esac
+        git fetch -q --prune --tags origin
+        start="$(git rev-parse origin/main)"
+        at() { git rev-parse -q --verify "$1^{commit}" || echo "$start"; }  # what is not there yet does not count
+        others="$(git ls-remote --heads origin | sed 's#.*refs/heads/##' | grep -vxE 'main|dev' || true)"
+        if [ "$(at refs/tags/v1.2.4)" != "$start" ] || [ "$(at origin/dev)" != "$start" ] || [ -n "$others" ]; then
+          stop "the story has already begun in this repo. Go on with '/walkthrough <step>', or make a new copy: task walkthrough:new, in the folder adlc"
+        fi
+        if [ "$(git branch --show-current)" != main ] || [ "$(git rev-parse HEAD)" != "$start" ] || [ -n "$(git status --porcelain -- . ':!work-log')" ]; then
+          stop "be on main, with nothing uncommitted and the same commits as GitHub: see git status"
+        fi
+        if [ "$(cat app/backlog.txt)" != "{{.START}}" ] || [ "$(cat VERSION)" != 1.2.4 ]; then
+          stop "app/backlog.txt or VERSION is not what the story starts with"
+        fi
+
+        # images belong to the account, and stay when a repo is deleted: this copy could then not publish its own. Look before anything is made
+        if owner="$(gh api 'users/{owner}/packages/container/adlc-walkthrough' --jq '.repository.id // "none"' 2>&1)"; then
+          if [ "$owner" != "$(gh api 'repos/{owner}/{repo}' --jq .id)" ]; then
+            echo "Docker images of an older copy are in the way. Nothing was changed yet. Open this page, choose 'Delete this package' at the bottom, and run this again:"
+            stop "  https://github.com/users/$(gh repo view --json owner --jq .owner.login)/packages/container/adlc-walkthrough/settings"
+          fi
+        else
+          case "$owner" in
+            *"HTTP 404"*) ;;  # there are none
+            *) echo "note: could not look for Docker images of an older copy (that needs read:packages). If step 0 later says 'denied': walkthrough/steps-by-hand.md, 'If something goes wrong'" ;;
+          esac
+        fi
+
+        # a template does not bring tags
+        git tag v1.2.4 2>/dev/null || true
+        git push -q origin v1.2.4
+        git branch dev main 2>/dev/null || true
+        git push -q -u origin dev
+
+        task setup
+        task test
+        git log --oneline --decorate -1
+        cat app/backlog.txt
+        echo "done: main and dev are at v1.2.4, here and on GitHub"
+        echo "the work log of this run: $(task work-log)"
+
+  work-log:
+    desc: "Print the folder where this run of the walkthrough is recorded, work-log/YYYY-MM-DD-NNN, and make it the first time"
+    set: [errexit, nounset]
+    cmds:
+      - |
+        # the folder of the human, also when an agent asks from its worktree
+        cd "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+        case "$(git remote get-url origin 2>/dev/null || true)" in
+          */adlc-walkthrough|*/adlc-walkthrough.git) ;;
+          *) echo "this is not your copy adlc-walkthrough" >&2; exit 1 ;;
+        esac
+        if ! git rev-parse -q --verify refs/tags/v1.2.4 >/dev/null; then echo "the story has not begun here: start at step 0" >&2; exit 1; fi
+        # one copy plays the story once, so git's settings of this copy remember its run, also on another day
+        run="$(git config adlc.run || true)"
+        if [ -z "$run" ]; then
+          day="$(date +%F)"; n=1
+          mkdir -p work-log
+          # mkdir fails when the folder exists: then the next number
+          while run="$day-$(printf %03d "$n")"; ! mkdir "work-log/$run" 2>/dev/null; do
+            n=$((n + 1)); if [ "$n" -gt 999 ]; then echo "cannot make a folder in work-log/" >&2; exit 1; fi
+          done
+          git config adlc.run "$run"
+          printf '# Notes of run %s\n' "$run" > "work-log/$run/notes.md"
+        fi
+        mkdir -p "work-log/$run"
+        echo "$PWD/work-log/$run"
+
+  # A task cannot change the terminal it is started from, so this one only prints the lines and eval runs them:
+  #   eval "$(task setup:terminal)"
+  setup:terminal:
+    desc: 'Print the terminal settings for the walkthrough; use it as: eval "$(task setup:terminal)"'
+    cmds:
+      - |
+        # allow comments in pasted commands (only zsh needs it)
+        echo '[ -z "${ZSH_VERSION:-}" ] || setopt interactivecomments;'
+        # print short output directly, without a viewer
+        echo 'export LESS=-FRX;'
+        # write every command to the work log, with the time, the folder and the exit code (0 is good). Not what it printed
+        root="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+        printf "adlc_root='%s'\n" "$(printf %s "$root" | sed "s/'/'\\\\''/g")"
+        cat walkthrough/record.sh
+
+  setup:agent1:
+    desc: "Walkthrough step 0, Agent 1: add the git worktree worktree-agent1 and set it up (safe to run again)"
+    cmds:
+      - task: add-worktree
+        vars: {WHO: agent1}
+
+  setup:agent2:
+    desc: "Walkthrough step 0, Agent 2: add the git worktree worktree-agent2 and set it up (safe to run again)"
+    cmds:
+      - task: add-worktree
+        vars: {WHO: agent2}
+
+  # The prefix worktree- is the one that Claude Code uses for its own worktrees. --detach: on no branch yet, the agent makes one per ticket
+  add-worktree:
+    internal: true
+    set: [errexit, nounset]
+    cmds:
+      - |
+        if ! git rev-parse -q --verify origin/dev >/dev/null; then echo "there is no dev branch yet: do 'task setup:walkthrough' first"; exit 1; fi
+        git worktree prune
+        if [ ! -e worktree-{{.WHO}} ]; then git worktree add --detach worktree-{{.WHO}} origin/dev; fi
+        cd worktree-{{.WHO}}
+        task setup
+
+  diagram:
+    desc: "Draw the walkthrough up to a step: task diagram -- 3 makes story.png and git-graph.png in step-03/ of the work log"
+    set: [errexit]
+    cmds:
+      - |
+        run="$(task work-log)"
+        {{.PY}} walkthrough/diagram.py {{.CLI_ARGS}} "$run"
+        {{.PY}} walkthrough/gitgraph.py {{.CLI_ARGS}} "$run"

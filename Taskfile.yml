@@ -1,0 +1,69 @@
+version: '3'
+
+# The tasks you use every day are here. The others are in tasks/, one file per subject; task --list shows them all.
+# flatten: they keep their own names, so it is "task diagram" and not "task walkthrough:diagram"
+includes:
+  walkthrough: {taskfile: tasks/walkthrough.yml, flatten: true}
+  ci: {taskfile: tasks/ci.yml, flatten: true}
+  git: {taskfile: tasks/git.yml, flatten: true}
+  pull-request: {taskfile: tasks/pull-request.yml, flatten: true}
+  image: {taskfile: tasks/image.yml, flatten: true}
+  env: {taskfile: tasks/env.yml, flatten: true}
+
+# Do not print the commands, only what they say. This counts for the files in tasks/ too. Where someone needs to see a
+# command, give that task "set: [xtrace]" and say why: each command then
+# prints after a +. ("silent: false" on a task does nothing while this line is here.)
+silent: true
+
+vars:
+  # the Python of this folder once "task setup" has run, so nobody has to activate .venv
+  PY:
+    sh: if [ -x .venv/bin/python ]; then echo .venv/bin/python; else echo python3; fi
+
+tasks:
+  setup:
+    desc: "Set up this folder, once per clone or worktree: Python tools in .venv, commitlint and semantic-release in node_modules (safe to run again)"
+    set: [errexit, nounset]
+    cmds:
+      - |
+        # no pip means that an earlier try stopped halfway: then --clear starts over
+        if ! .venv/bin/python -m pip --version >/dev/null 2>&1; then
+          # python3 can be an old one, for example the one that comes with macOS
+          py=""
+          for p in python3 python3.14 python3.13 python3.12; do
+            if "$p" -c 'import sys; sys.exit(sys.version_info < (3, 12))' 2>/dev/null; then py="$p"; break; fi
+          done
+          if [ -z "$py" ]; then echo "Python 3.12 or newer is missing: install it first (guide/setup.md, 'Install the tools')"; exit 1; fi
+          "$py" -m venv --clear .venv
+        fi
+        .venv/bin/python -m pip install -q --upgrade pip pytest coverage ruff
+        npm ci --no-audit --no-fund
+        echo "done: $(basename "$PWD") is set up"
+
+  run:
+    desc: Serve app/backlog.txt on http://localhost:8000
+    cmds:
+      - "{{.PY}} app/server.py"
+
+  test:
+    desc: Run the tests
+    cmds:
+      - "{{.PY}} -m pytest -q app"
+
+  # apart from task test, because the walkthrough counts the tests of the app
+  test:scripts:
+    desc: "Run the tests of our own tools: how an answer in Linear is read, what the gate lets through, and starting over in Linear"
+    cmds:
+      - "{{.PY}} -m pytest -q scripts/test_decisions.py scripts/test_linear.py"
+
+  test:report:
+    desc: "Run the tests and print the report that task pr puts in a pull request: tests per kind, and the coverage"
+    cmds:
+      - "{{.PY}} scripts/test_report.py {{.CLI_ARGS}}"
+
+  # Commit messages: only the commits that are not on GitHub's main yet; older ones cannot be changed any more
+  lint:
+    desc: Check the Python code (Ruff) and the commit messages of this branch (commitlint)
+    cmds:
+      - "{{.PY}} -m ruff check ."
+      - npx --no -- commitlint --from origin/main

@@ -1,0 +1,13 @@
+Export reports to CSV
+
+Tracker: APP-1
+Type: feat
+
+SUMMARY
+Users want to work with report data in a spreadsheet. Today they can only read it in the app.
+Add an export that writes a report as a CSV file.
+
+DONE WHEN
+- A report can be exported to CSV.
+- Null values look the same in the export as in the report (APP-3).
+- A test covers the export.

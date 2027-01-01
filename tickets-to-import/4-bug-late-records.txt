@@ -1,0 +1,12 @@
+Late records are dropped on ingest
+
+Tracker: APP-4
+Type: bug
+
+SUMMARY
+Records that arrive late are dropped when they are read in, instead of being added. Users miss data in their reports and
+get no warning.
+
+DONE WHEN
+- Records that arrive late are kept.
+- A test covers it, so that it cannot come back unnoticed.

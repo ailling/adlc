@@ -1,0 +1,11 @@
+Export reports to Excel
+
+Tracker: APP-2
+Type: feat
+
+SUMMARY
+Some users want an Excel file instead of a CSV file. Add an Excel export next to the CSV export (APP-1).
+
+DONE WHEN
+- A report can be exported to Excel.
+- A test covers the export.

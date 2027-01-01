@@ -1,0 +1,12 @@
+Commas inside values break the CSV columns
+
+Tracker: APP-5
+Type: bug
+
+SUMMARY
+A value such as "Smith, Jane" contains a comma. The CSV export does not put quotes around it, so a spreadsheet
+splits it over two columns, and every column after it moves up one place.
+
+DONE WHEN
+- Values that contain a comma are quoted in the export.
+- The columns line up when the file is opened in a spreadsheet.

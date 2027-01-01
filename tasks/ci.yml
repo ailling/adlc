@@ -1,0 +1,180 @@
+version: '3'
+
+# What GitHub runs after a push (.github/workflows/ci.yml), how to wait for it in the terminal, and which computer does the work.
+
+tasks:
+  tag:
+    desc: "Make the version tag for the last commit of dev, main or a release branch. GitHub runs this; on your computer it only shows what it would do"
+    cmds:
+      - npx --no -- semantic-release {{.CLI_ARGS}}
+
+  wait:checks:
+    desc: "Wait until GitHub has run the checks of a pull request, and show them: task wait:checks -- <branch>"
+    cmds:
+      - |
+        branch={{.CLI_ARGS}}  # no quotes: Task adds them
+        echo "waiting for the checks of $branch: a minute or two"
+        # just after a push GitHub can still show the checks of the commit before it, or none. A release branch also has the checks of its last
+        # push, and those do not count: there "version" is skipped, so look for the one that belongs to the pull request
+        for i in $(seq 40); do
+          commit="$(git ls-remote origin "refs/heads/$branch" | cut -f1)"
+          if [ -n "$commit" ] && [ "$(gh pr view "$branch" --json headRefOid --jq .headRefOid 2>/dev/null)" = "$commit" ] && [ "$(gh pr checks "$branch" --json name,event --jq 'any(.[]; .name == "version" and .event == "pull_request")' 2>/dev/null)" = true ]; then
+            gh pr checks "$branch" --watch --interval 5 >/dev/null 2>&1 || true
+            gh pr checks "$branch"
+            exit
+          fi
+          sleep 3
+        done
+        echo "no checks after two minutes. GitHub starts none while a pull request has a conflict. Otherwise look at: gh run list"
+        exit 1
+
+  wait:tag:
+    desc: "Wait until GitHub has made a version tag, and show its commit: task wait:tag -- v1.3.0-dev.1"
+    cmds:
+      - |
+        tag={{.CLI_ARGS}}  # no quotes: Task adds them
+        echo "waiting for GitHub to make $tag: a minute or two"
+        for i in $(seq 100); do
+          git fetch -q --tags origin || true  # one network error is no reason to stop
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            git log -1 --format='%h %s' "$tag" --
+            echo "done: that commit is $tag"
+            exit
+          fi
+          sleep 3
+        done
+        echo "no $tag after five minutes. See why: gh run list, and then gh run view <id> --log-failed"
+        exit 1
+
+  # The name and the digest come from the log of the job "image": reading the package itself needs a right that the login of gh does not have.
+  wait:image:
+    desc: "Wait until GitHub has published the image of a version tag, and show its name and digest: task wait:image -- v1.3.0-dev.1"
+    cmds:
+      - |
+        tag={{.CLI_ARGS}}  # no quotes: Task adds them
+        commit="$(git rev-parse -q --verify "refs/tags/$tag^{commit}")" || { echo "no tag $tag here: first task wait:tag -- $tag"; exit 1; }
+        name="$(printf '%s' "${tag#v}" | sed 's/[.]/\\./g')"  # in a pattern a dot means any character
+        echo "waiting for the image of $tag: a minute or two"
+        for i in $(seq 120); do
+          # one commit can have two runs, such as dev and then release/1.3.0. The oldest first: that one says whether the image was built.
+          # Only the log of a finished run can be read
+          runs="$(gh run list --commit "$commit" --event push --json databaseId,status --jq 'reverse | .[] | "\(.databaseId):\(.status)"' 2>/dev/null)" || true
+          busy=""; failed=""
+          for run in $runs; do
+            if [ "${run#*:}" != completed ]; then busy=yes; continue; fi
+            # no answer from GitHub says nothing about the job: ask again in the next round
+            job="$(gh run view "${run%%:*}" --json jobs --jq '.jobs[] | select(.name == "image") | "\(.databaseId):\(.conclusion)"' 2>/dev/null)" || { busy=yes; continue; }
+            case "$job" in
+              *:success)
+                log="$(gh run view --job "${job%%:*}" --log 2>/dev/null)" || true
+                if [ -z "$log" ]; then busy=yes; fi  # the log can come a moment after the end
+                line="$(printf '%s\n' "$log" | grep -o "ghcr[.]io/[^ ]*:$name  sha256:.*" | head -1)"
+                if [ -n "$line" ]; then echo "$line"; exit; fi ;;
+              *:failure|*:cancelled|*:timed_out) failed="${run%%:*}" ;;
+            esac
+          done
+          if [ -n "$failed" ] && [ -z "$busy" ]; then echo "the job image failed. See why: gh run view $failed --log-failed"; exit 1; fi
+          sleep 3
+        done
+        echo "no image of $tag after more than six minutes. See why: gh run list"
+        exit 1
+
+  # The switch is a variable of this repo on GitHub, so it needs no commit, and a copy of the template has its own. The jobs read it with
+  #   runs-on: ${{ vars.TEST_RUNNER || 'ubuntu-latest' }}
+  ci:runner:
+    desc: "Show which computer runs the checks of this repo, or switch it with -- local (yours) or -- github"
+    set: [errexit, nounset, pipefail]
+    cmds:
+      - |
+        case "{{.TO | default .CLI_ARGS}}" in
+          local) gh variable set TEST_RUNNER --body self-hosted >/dev/null ;;
+          github) if [ -n "$(gh variable list --json name --jq '.[] | select(.name == "TEST_RUNNER") | .name')" ]; then gh variable delete TEST_RUNNER >/dev/null; fi ;;
+          "") ;;
+          *) echo "usage: task ci:runner, task ci:runner:local, or task ci:runner:github"; exit 1 ;;
+        esac
+        now="$(gh variable list --json name,value --jq '.[] | select(.name == "TEST_RUNNER") | .value')"
+        if [ -z "$now" ]; then
+          echo "the checks run on: github"
+        else
+          echo "the checks run on: your computer ($now)"
+          online="$(gh api 'repos/{owner}/{repo}/actions/runners' --jq '[.runners[] | select(.status == "online")] | length')"
+          if [ "$online" = 0 ]; then echo "warning: no runner is online, so the checks will wait. Make one with task setup:runner, or start yours with task runner:adlc or task runner:walkthrough"; fi
+        fi
+        if ! grep -qs 'vars\.TEST_RUNNER' .github/workflows/*; then echo "note: no workflow in this repo uses TEST_RUNNER yet, so this changes nothing here. Example: guide/ci-local.yml"; fi
+
+  ci:runner:local:
+    desc: "Run the checks of this repo on your own computer (the same as task ci:runner -- local)"
+    cmds:
+      - task: ci:runner
+        vars: {TO: local}
+
+  ci:runner:github:
+    desc: "Run the checks of this repo on GitHub's computers (the same as task ci:runner -- github)"
+    cmds:
+      - task: ci:runner
+        vars: {TO: github}
+
+  # A runner is a program of GitHub that waits for jobs of one repo and does them on this computer. It gets a folder next to the repo, so
+  # that nothing of it can be committed. Only for a private repo: in a public one a stranger's pull request could run its code here.
+  setup:runner:
+    desc: "Make this computer a runner for this repo, in the folder ../<repo>-runner (safe to run again). Then: task ci:runner:local"
+    set: [errexit, nounset, pipefail]
+    cmds:
+      - |
+        repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
+        if [ "$(gh repo view --json visibility --jq .visibility)" != PRIVATE ]; then echo "$repo is not private, so a stranger could run code on this computer: stopped"; exit 1; fi
+        folder="$(dirname "$PWD")/$(basename "$repo")-runner"
+        case "$(uname -s)" in Darwin) os=osx ;; Linux) os=linux ;; *) echo "only for macOS and Linux"; exit 1 ;; esac
+        case "$(uname -m)" in arm64|aarch64) arch=arm64 ;; *) arch=x64 ;; esac
+        mkdir -p "$folder"
+        cd "$folder"
+        if [ ! -x config.sh ]; then
+          echo "downloading GitHub's runner, about 100 MB"
+          gh release download -R actions/runner -p "actions-runner-$os-$arch-[0-9]*.tar.gz" --clobber
+          tar xzf actions-runner-*.tar.gz
+          rm actions-runner-*.tar.gz
+        fi
+        if [ ! -e .runner ]; then
+          # this token only registers a runner, and stops working after an hour
+          token="$(gh api -X POST "repos/$repo/actions/runners/registration-token" --jq .token)"
+          ./config.sh --unattended --replace --url "https://github.com/$repo" --token "$token" --name "$(hostname -s)-$(basename "$repo")" >/dev/null
+        fi
+        echo "done: this computer is a runner for $repo. Start it in a terminal of its own, and leave that open:"
+        case "$(basename "$repo")" in
+          adlc) echo "  task runner:adlc" ;;
+          adlc-walkthrough) echo "  task runner:walkthrough" ;;
+          *) echo "  $folder/run.sh" ;;
+        esac
+
+  runner:adlc:
+    desc: "Start the runner of adlc, in ../adlc-runner, and keep this computer awake. Leave the terminal open; Ctrl+C stops it"
+    cmds:
+      - task: start-runner
+        vars: {REPO: adlc}
+
+  runner:walkthrough:
+    desc: "Start the runner of your copy adlc-walkthrough, in ../adlc-walkthrough-runner, and keep this computer awake. Leave the terminal open; Ctrl+C stops it"
+    cmds:
+      - task: start-runner
+        vars: {REPO: adlc-walkthrough}
+
+  start-runner:
+    internal: true
+    interactive: true  # the runner gets the terminal, and Ctrl+C
+    set: [errexit, nounset]
+    cmds:
+      - |
+        # next to the main folder of the repo, also when you are in a worktree
+        folder="$(dirname "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")")/{{.REPO}}-runner"
+        if [ ! -x "$folder/run.sh" ] || [ ! -e "$folder/.runner" ]; then
+          echo "no runner in $folder. Make it first, in the folder of {{.REPO}}: task setup:runner"
+          exit 1
+        fi
+        # a computer that falls asleep stops its jobs. macOS has caffeinate for that; it does not help when you close the lid
+        if command -v caffeinate >/dev/null; then
+          echo "starting the runner of {{.REPO}}. This computer stays awake until you stop it with Ctrl+C"
+          caffeinate -i "$folder/run.sh"
+        else
+          echo "starting the runner of {{.REPO}}. There is no caffeinate here, so see to it yourself that this computer does not fall asleep"
+          "$folder/run.sh"
+        fi

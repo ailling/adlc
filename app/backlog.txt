@@ -1,0 +1,4 @@
+💡 CSV export is an idea (APP-1).
+💡 Excel export is an idea (APP-2).
+🐛 Null values show up as 'None' in reports (APP-3).
+🔥 Late records are dropped on ingest (APP-4).

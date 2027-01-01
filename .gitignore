@@ -1,0 +1,47 @@
+# private notes: the drafts of the articles, and the plans
+/write-up/
+/plans/
+# the worktrees of the two agents in the walkthrough
+/worktree-*/
+.venv/
+node_modules/
+__pycache__/
+.pytest_cache/
+.task/
+.ruff_cache/
+.env
+.env.*
+.claude/settings.local.json
+.claude/scheduled_tasks.lock
+
+# operating systems
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# editors: VS Code (and Cursor, Windsurf), JetBrains, Visual Studio, Zed, Fleet, Eclipse, Sublime Text, Vim, Emacs, Nano, Kate
+.vscode/
+*.code-workspace
+.history/
+.cursor/
+.windsurf/
+.idea/
+*.iml
+.vs/
+.zed/
+.fleet/
+.project
+.classpath
+.settings/
+*.sublime-project
+*.sublime-workspace
+[._]*.sw[a-p]
+Session.vim
+.netrwhist
+*~
+\#*\#
+.\#*
+*.elc
+.dir-locals.el
+.nova/
+*.kate-swp

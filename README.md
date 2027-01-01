@@ -10,7 +10,7 @@ Don't disengage, double down: invest in effective standards and rules of the roa
 
 ## Read the Articles and Follow Along
 
-- [Part 1](https://medium.com/p/c821d2f87870) covers the core components, from decision rights and commits to releases and environments, and an order to phase them in.
+- [Part 1](https://alanilling.com/effective-release-engineering-for-agentic-enabled-sdlc-part-1-c821d2f87870) covers the core components, from decision rights and commits to releases and environments, and an order to phase them in.
 - [Walkthrough](https://medium.com/p/2861d6993739) puts those components into practice with this repository, taking a small application through two releases and a hotfix.
 
 ## Demonstration of an Effective Agentic Development Lifecycle

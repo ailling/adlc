@@ -1,0 +1,213 @@
+# What GitHub does by itself. Every job prepares a machine and then runs a task that you can run too, so little can only be tried here.
+# On a pull request: the three checks. On a push to dev, main or a release branch: the tests and the linters again, then the version tag, then the image, and then
+# the deploy to integration or QA. A person starts the deploys to UAT and production: task deploy.
+# Which computer: GitHub's, unless the variable TEST_RUNNER of this repo names another. "task ci:runner" shows and switches it.
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]  # edited: the title decides the version
+  push:
+    branches: [main, dev, 'release/**']
+  workflow_dispatch:  # a person asks for a deploy: only the job "deploy" runs
+    inputs:
+      environment:
+        type: choice
+        options: [integration, qa, uat, production]
+        required: true
+      version:
+        description: a published version, such as 1.3.0-rc.2
+        required: true
+
+permissions:
+  contents: read
+
+# Where each environment is. To move one, change it here, or set a variable with this name in the repo: gh variable set URL_QA --body <address>.
+# The task env:replace in tasks/env.yml knows how to deploy to localhost; for another place it needs the command of that place
+env:
+  URL_INTEGRATION: ${{ vars.URL_INTEGRATION || 'http://localhost:8001' }}
+  URL_QA: ${{ vars.URL_QA || 'http://localhost:8002' }}
+  URL_UAT: ${{ vars.URL_UAT || 'http://localhost:8003' }}
+  URL_PRODUCTION: ${{ vars.URL_PRODUCTION || 'http://localhost:8004' }}
+
+jobs:
+  test:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ${{ vars.TEST_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      # on a pull request this is the branch combined with its target, so the tests see both
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # all history: the report compares with the branch it goes into
+      # the & gives these four steps a name; * uses them again below
+      - &python
+        uses: actions/setup-python@v7
+        if: runner.environment == 'github-hosted'  # your own computer has the tools already
+        with:
+          python-version: '3.12'
+      - &node
+        uses: actions/setup-node@v7
+        if: runner.environment == 'github-hosted'
+        with:
+          node-version: '24'
+          cache: npm
+      - &task
+        uses: go-task/setup-task@v2
+        if: runner.environment == 'github-hosted'
+      - &setup
+        run: task setup
+      - name: task test:report, shown on the page of this run
+        env:
+          BASE: origin/${{ github.base_ref || github.ref_name }}
+        run: |
+          set -o pipefail
+          task test:report -- --base "$BASE" | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: task test:scripts
+
+  lint:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ${{ vars.TEST_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # all history: commitlint compares with origin/main
+          # the author's own last commit: the combined one has a message by GitHub, which our rules refuse
+          ref: ${{ github.event.pull_request.head.sha || github.ref }}
+      - *python
+      - *node
+      - *task
+      - *setup
+      - run: task lint
+
+  version:
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ vars.TEST_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # all history and tags: the version is counted from the last release
+      - *python
+      - *node
+      - *task
+      - *setup
+      - name: task pr:check, the title and the version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref }}  # through a variable, because a branch name can hold shell code
+        run: task pr:check -- "$BRANCH"
+
+  tag:
+    needs: [test, lint]
+    # not in the template itself: releases happen in a copy of it
+    if: github.event_name == 'push' && !github.event.repository.is_template
+    runs-on: ${{ vars.TEST_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    concurrency: tag-${{ github.ref }}  # one at a time per branch
+    permissions:
+      contents: write  # to push the tag
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # all history and tags
+      - *python
+      - *node
+      - *task
+      - *setup
+      - name: task tag, semantic-release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: task tag
+
+  image:
+    needs: tag  # also when it made no new tag: the commit can have one already, like the first v1.2.4
+    runs-on: ${{ vars.TEST_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    # one at a time for the whole repo: two branches with the same files would otherwise both build. max: the others wait, and are not canceled
+    concurrency:
+      group: image
+      queue: max
+    permissions:
+      contents: read
+      packages: write  # to put the image on ghcr.io
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # with the tag that was just made
+      - *task
+      - name: task image:publish, shown on the page of this run
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          task image:publish | tee -a "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    needs: image
+    # after a push to dev or a release branch, when the image is there; or when a person asks for it, and then there are no jobs before it
+    if: >-
+      !cancelled() && (github.event_name == 'workflow_dispatch' ||
+      (needs.image.result == 'success' && github.ref_name != 'main'))
+    # on your own computer the environments stay up. On GitHub's it is a rehearsal: the same steps, and the computer is gone afterwards
+    runs-on: ${{ vars.TEST_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    concurrency:  # one at a time; max: the others wait, and are not canceled
+      group: deploy
+      queue: max
+    permissions:
+      contents: read
+      packages: read  # to download the image
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # with the tags
+      - *task
+      # only in a repo with the variable GATES=linear. A deploy to UAT or production is always asked for, so it always comes through here
+      - name: task linear:gate, may this version go there?
+        if: vars.GATES == 'linear' && github.event_name == 'workflow_dispatch'
+        env:
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          ASKED_ENVIRONMENT: ${{ inputs.environment }}
+          ASKED_VERSION: ${{ inputs.version }}
+        run: |
+          set -o pipefail
+          task linear:gate -- "$ASKED_ENVIRONMENT" "${ASKED_VERSION#v}" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: task env:replace, shown on the page of this run
+        id: replace
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ASKED_ENVIRONMENT: ${{ inputs.environment }}  # through variables, because an input can hold shell code
+          ASKED_VERSION: ${{ inputs.version }}
+        run: |
+          set -o pipefail
+          newest() { git tag --points-at HEAD --list "$1" --sort=-v:refname | head -1; }
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF_NAME" in
+            workflow_dispatch:*) ENVIRONMENT="$ASKED_ENVIRONMENT"; tag="$ASKED_VERSION" ;;
+            push:dev) ENVIRONMENT=integration; tag="$(newest 'v*-dev.*')"; tag="${tag:-$(newest 'v*')}" ;;  # the first v1.2.4 has no -dev
+            push:release/*) ENVIRONMENT=qa; tag="$(newest 'v*-rc.*')" ;;
+          esac
+          if [ -z "$tag" ]; then echo "this commit has no version, so there is nothing to deploy"; exit 0; fi
+          case "$ENVIRONMENT" in
+            integration) URL="$URL_INTEGRATION" ;;
+            qa) URL="$URL_QA" ;;
+            uat) URL="$URL_UAT" ;;
+            production) URL="$URL_PRODUCTION" ;;
+          esac
+          export ENVIRONMENT URL VERSION="${tag#v}"
+          task env:replace | tee -a "$GITHUB_STEP_SUMMARY"
+          printf 'environment=%s\nversion=%s\n' "$ENVIRONMENT" "$VERSION" >> "$GITHUB_OUTPUT"
+      - name: task linear:move, the tickets of this version
+        if: steps.replace.outputs.version
+        continue-on-error: true  # the version runs. A problem with Linear must not make that deploy red
+        env:
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          ENVIRONMENT: ${{ steps.replace.outputs.environment }}
+          VERSION: ${{ steps.replace.outputs.version }}
+        run: |
+          set -o pipefail
+          task linear:move -- "$ENVIRONMENT" "$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"

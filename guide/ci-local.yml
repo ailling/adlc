@@ -1,0 +1,66 @@
+# AN EXAMPLE TO READ. It is not in use: GitHub only runs files in .github/workflows/, and this one is in guide/.
+#
+# It splits the work: the short checks run on GitHub's computers, the long tests there or on your own (free). You can switch.
+# GitHub still decides when to start, and the results show on the pull request like any other check.
+#
+# To use it in a project:
+#   1. task setup:runner. Without that task: on GitHub, Settings > Actions > Runners > New self-hosted runner, and follow the commands there.
+#   2. Copy this file to .github/workflows/ and change the tasks to your own.
+#   3. Switch the long tests, from the next run on:
+#        task ci:runner:local     your computer
+#        task ci:runner:github    GitHub
+#      The tasks are in tasks/ci.yml. Without it: gh variable set TEST_RUNNER --body self-hosted, and gh variable delete TEST_RUNNER
+# Only in a PRIVATE repo: in a public one a stranger's pull request could run its code on your computer.
+name: CI with local tests
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# a new push stops the run of the one before it, so your computer does not test old commits
+concurrency:
+  group: ci-local-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # short: on a new computer of GitHub, which costs minutes
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: go-task/setup-task@v2
+      - run: task setup
+      - run: task lint
+
+  # long: on the computer that the variable TEST_RUNNER names. Without the variable: GitHub's
+  test:
+    runs-on: ${{ vars.TEST_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 120
+    steps:
+      # on your computer this is a folder of the runner, not the one you work in: so it tests what you pushed, not what you are typing
+      - uses: actions/checkout@v7
+      # only a computer of GitHub needs these; yours has the tools already
+      - uses: actions/setup-python@v7
+        if: runner.environment == 'github-hosted'
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v7
+        if: runner.environment == 'github-hosted'
+        with:
+          node-version: '24'
+      - uses: go-task/setup-task@v2
+        if: runner.environment == 'github-hosted'
+      - run: task setup
+      - run: task test

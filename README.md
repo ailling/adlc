@@ -1,86 +1,80 @@
-# adlc: release engineering for an agentic-driven SDLC
+# Effective Release Engineering for Agentic-Enabled SDLC
 
-This repo shows how people and agents can build and release software side by side, in one software development lifecycle (SDLC). You settle who decides what, and where work has to wait for a yes, before you start: then agents move fast, and nothing goes live without a decision.
+This repository establishes a release process where agents do most of the work and people are making the decisions, with every change tied to a reason. It's the companion to a series of articles. Use it as a reference, as a teaching aid, or as a template for your own project.
 
-![The road to production in six stops: ticket branch, integration, QA, UAT, change request and production. Each stop asks one question, and one named role decides.](guide/pictures/road-to-production.png)
+Getting a coding agent to write code is easy. Adopting agents *effectively* is harder, because people need to follow, trust and ship the work. Without an agreed process, teams either merge whatever seems to work and keep prompting on top of it, or the work sits on hold because it's impossible to review. The work may be good, but if it never ships, the money and agent hours are wasted.
 
-The app is a single text file, so all attention goes to the process. Play the story in a private copy of your own, then take what you need.
+Skilled software developers learn this process on the job and incorporate it into their day-to-day language and meetings rather than writing it down. But agents rely on explicit documentation, and without it they guess. Agentic development requires making the implicit explicit: what an agent may do alone, what requires a person's approval, and when an agent must stop and ask.
 
-## What you get
+Don't disengage, double down: invest in effective standards and rules of the road that allow agents and humans to work together. Agents can then move quickly between decisions, and nothing goes live without one.
 
-- **Roles and agents.** An engineer, a reviewer, a QA and a release manager agent do the work and advise. [A person decides](guide/agents.md).
-- **Versions from commits.** The commit messages decide the next [version](guide/versioning.md), and a tool makes the tag.
-- **CI on every pull request.** Tests, linters and a version check, [on GitHub's computers or on yours](guide/pipeline.md).
-- **One image per release.** The [Docker image](guide/pipeline.md#the-docker-image) that was tested is the one that ships.
-- **Four environments.** Integration, QA, UAT (where users say whether it is what they need) and production, each with a health check and a [way back](guide/rolling-back.md).
-- **A board that follows the release.** Optional: tickets in [Linear](walkthrough/linear.md) move when their version is deployed.
-- **Gates.** Places where work waits for a person. Optional: GitHub [refuses a deploy](guide/maturity-stages.md#stage-10-human-gates) that nobody approved.
+## Read the Articles and Follow Along
 
-## Where it stands
+- [Part 1](https://medium.com/p/c821d2f87870) covers the core components, from decision rights and commits to releases and environments, and an order to phase them in.
+- [Walkthrough](https://medium.com/p/2861d6993739) puts those components into practice with this repository, taking a small application through two releases and a hotfix.
 
-Everything up to the board in Linear works, and the whole story has been played from start to end on GitHub: 18 steps, 3 releases, 17 healthy deploys. The enforced gates are built, but not yet proven in a whole run. Jira is not started. See [the stages](guide/maturity-stages.md).
+## Demonstration of an Effective Agentic Development Lifecycle
 
-## Quick start
+To keep this concrete, the example follows a small Application Team releasing two features and fixing bugs along the way. Two agents start at the same time and generate a merge conflict, QA rejects a release candidate, and a bug that is losing data in production must be prioritized over a feature that is still waiting to be tested.
 
-You need a GitHub account, git, the GitHub CLI (`gh`, logged in), Python 3.12+, Node.js 22.14+, Task, Docker and [Claude Code](https://code.claude.com/docs/en/setup). [Set up](guide/setup.md) has the commands to install them, and the token to log in with.
+The application itself is fake, and contains no feature code. It only serves a text file that represents the backlog, with one line per ticket. "Feature development" and "bug fixes" mean changing the lines in that text file. This keeps the focus on the release process, which runs for real, with pull requests, checks, tags, images and deployments on your own GitHub account and computer.
 
-**1. Make your copy.**
+These are the components from the articles, and where to find each one:
+
+| Component | Purpose | In This Repository |
+|:---|:---|:---|
+| Decision rights | Define who may approve what, agreed on before the work starts | [Who does what](guide/who-does-what.md) |
+| Agents with defined roles | Give the engineer, reviewer, QA and release manager agents their own instructions and limits | [The agents](guide/agents.md) |
+| Conventional Commits | Tie every change to its type and its ticket, readable by both people and tools | [Commit messages](guide/commit-messages.md) |
+| Semantic versioning | Determine the next version from the commits, and create the tags with a tool | [Versioning](guide/versioning.md) |
+| Branches and environments | Separate new work, what is being tested, and what is live | [Branches and environments](guide/environments.md) |
+| CI and Docker images | Run the same checks on every pull request, and ship exactly what was tested | [From a push to a running version](guide/pipeline.md) |
+| Rollback | Return production to the previous version when a release isn't healthy | [Rolling back a release](guide/rolling-back.md) |
+| Project tracking (optional) | Show where each ticket is on its way to production | [Set up Linear](walkthrough/linear.md) |
+
+The repository uses GitHub and Claude Code. The core concepts apply regardless of your particular toolstack.
+
+## Initial Setup
+
+Start by [installing the tools and logging in to GitHub](guide/setup.md): git, the GitHub CLI, Python, Node.js, Task, Docker and Claude Code. Then clone this repository, install its dependencies, and verify that everything works:
 
 ```bash
+# expect: Logged in to github.com
+gh auth status
 gh repo clone ailling/adlc
 cd adlc
+# installs the Python and Node.js dependencies
 task setup
-# makes the private repo adlc-walkthrough in your account, and a folder next to this one. Expect: 2 passed
+# expect: 2 passed
+task test
+```
+
+To use project tracking, [set up Linear](walkthrough/linear.md) at this point. It's optional, and allows the tickets of the example to move across a board as their versions are deployed.
+
+Then create your own copy to run the walkthrough in:
+
+```bash
 task walkthrough:new
 ```
 
-**2. Start the runner**, the program that does GitHub's jobs on your computer. Start Docker, open a second terminal in the folder `adlc`, and leave this running:
+This uses the repository as a template to create `adlc-walkthrough`, a private repository in your GitHub account, with a folder of the same name next to this one. Everything from this point on happens in that copy, and the original isn't affected.
 
-```bash
-cd ../adlc-walkthrough
-# expect: Listening for Jobs
-task runner:walkthrough
-```
+## Run the Walkthrough
 
-**3. Play the story**, in the first terminal:
+The walkthrough has 18 steps, and they are the same whether you have Claude Code drive or run them by hand. Each guide continues from the setup above:
 
-```bash
-cd ../adlc-walkthrough
-claude
-```
+| Guide | Command | What Happens |
+|:---|:---|:---|
+| [With Claude Code](walkthrough/steps-with-claude.md) | `/walkthrough all` | Completely driven by Claude, from start to finish, in about an hour. You approve all the decisions in advance, and it only stops to ask if an agent advises against continuing |
+| [With Claude Code](walkthrough/steps-with-claude.md) | `/walkthrough` | One step at a time. Claude explains the step, runs it, reports and waits for your decision |
+| [By hand](walkthrough/steps-by-hand.md) | You type each one | You learn what every command does, and take on all the roles yourself |
 
-Say yes when it asks whether you trust the folder: the limits of the agents need that. Then type this. Claude explains each step, runs it, and waits for you:
+If you're new to this process, have Claude drive first and then run through it by hand.
 
-```text
-/walkthrough
-```
+## Use It for Your Own Project
 
-Reply `c` to go on, which also approves the next decision, or `s` to stop. To play it again, first [clear up](walkthrough/steps-with-claude.md#clear-up-or-start-over).
-
-## I want to
-
-| I want to | Go to |
-|---|---|
-| install the tools, or try only the app | [Set up](guide/setup.md) |
-| see a release happen, with Claude or by hand | [The walkthrough](walkthrough/README.md) |
-| understand the process and its rules | [The guide](guide/README.md) |
-| know what happens after a push | [From a push to a running version](guide/pipeline.md) |
-| know what works on a free GitHub plan | [What a free GitHub plan can do](guide/setup.md#what-a-free-github-plan-can-do) |
-
-## What is where
-
-| Path | What |
-|---|---|
-| `guide/` | why it works this way, one page per subject |
-| `walkthrough/` | the story, step by step |
-| `app/` | the app, its tests and its `Dockerfile`. [What the icons mean](guide/setup.md#5-try-it) |
-| `VERSION` | the version this branch is building |
-| `Taskfile.yml`, `tasks/` | the commands you type. `task --list` shows them all |
-| `.github/` | what GitHub does by itself (`workflows/ci.yml`), and the template for pull requests |
-| `CLAUDE.md`, `.claude/` | the rules for Claude, its agents, and commands such as `/walkthrough` |
-| `tickets-to-import/` | the five tickets of the story, for Linear |
-| `work-log/` | in your copy: [what happened](walkthrough/README.md#the-work-log) in the walkthrough |
+The same template works for your own application. [Make your own copy](guide/setup.md#3-make-your-own-copy) explains how to create a repository from it under a different name. Phase in the components over time, and course-correct based on what's working and what isn't for your team.
 
 ## License
 
-Licensed under [MIT-0](LICENSE): use it for anything, no credit needed.
+Licensed under [MIT-0](LICENSE). Use it for anything, no credit needed.

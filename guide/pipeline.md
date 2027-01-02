@@ -66,6 +66,7 @@ task runner:walkthrough
 If your repo has another name, `task setup:runner` prints the command that starts its runner. `task ci:runner` shows where the jobs run now. `task ci:runner:github` sends them back to GitHub's computers.
 
 - **While the runner is off, the jobs wait.**
+- **A computer that sleeps stops its jobs.** The runner keeps yours awake with [`caffeinate`](https://ss64.com/mac/caffeinate.html), which comes with macOS, or [`systemd-inhibit`](https://man7.org/linux/man-pages/man1/systemd-inhibit.1.html), which comes with systemd on Linux. Both are optional: without them the runner works too, and it tells you to keep the computer awake yourself. Neither helps when you close the lid of a laptop.
 - **Start Docker too.** The jobs `image` and `deploy` need it. The other tools are the ones you [installed](setup.md#1-install-the-tools).
 - **The runner has a folder of its own**, next to the repo, such as `adlc-walkthrough-runner`. It tests what you pushed, not the files you are editing. It also holds a login for this computer, so never commit or share it.
 

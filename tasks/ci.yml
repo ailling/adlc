@@ -170,11 +170,18 @@ tasks:
           echo "no runner in $folder. Make it first, in the folder of {{.REPO}}: task setup:runner"
           exit 1
         fi
-        # a computer that falls asleep stops its jobs. macOS has caffeinate for that; it does not help when you close the lid
+        # a computer that falls asleep stops its jobs. macOS has caffeinate for that, and Linux with systemd has systemd-inhibit, which does not
+        # work everywhere: try it first. Without them the runner works too. Neither helps when you close the lid
+        set --
         if command -v caffeinate >/dev/null; then
-          echo "starting the runner of {{.REPO}}. This computer stays awake until you stop it with Ctrl+C"
-          caffeinate -i "$folder/run.sh"
-        else
-          echo "starting the runner of {{.REPO}}. There is no caffeinate here, so see to it yourself that this computer does not fall asleep"
-          "$folder/run.sh"
+          set -- caffeinate -i
+        elif command -v systemd-inhibit >/dev/null; then
+          set -- systemd-inhibit --what=idle:sleep --who=adlc --why="the runner is waiting for jobs"
+          if ! "$@" true >/dev/null 2>&1; then set --; fi
         fi
+        if [ $# -gt 0 ]; then
+          echo "starting the runner of {{.REPO}}. This computer stays awake until you stop it with Ctrl+C"
+        else
+          echo "starting the runner of {{.REPO}}. Nothing here can keep this computer awake (no caffeinate, no working systemd-inhibit), so see to that yourself"
+        fi
+        "$@" "$folder/run.sh"

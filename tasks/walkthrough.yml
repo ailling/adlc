@@ -77,25 +77,55 @@ tasks:
           echo "the tickets are called $key-1 to $key-5"
         fi
         if [ -n "$fresh" ] && [ -d ../adlc-work-log ]; then cp -R ../adlc-work-log/. work-log/; echo "brought back the work logs from adlc-work-log"; fi
+        echo
         echo "installing its tools, and testing it: about a minute"
+        echo
         task setup >/dev/null
         task test
         # only on this computer do the environments stay up, so that you can open them
         if [ "{{.CLI_ARGS}}" = github ]; then task ci:runner:github >/dev/null; runner=""; else task setup:runner >/dev/null; task ci:runner:local >/dev/null; runner=yes; fi
         echo
-        echo "Done. What you do now:"
+        # every command on a line of its own, so that you can copy it
+        case "$copy" in *[!A-Za-z0-9_./-]*) go="cd \"$copy\"" ;; *) go="cd $copy" ;; esac
+        echo "Done. Your copy is in $copy"
+        echo
+        echo "What to do next:"
         echo
         if [ -n "$runner" ]; then
-          echo "  - Start Docker, if it is not running."
-          echo "  - In a second terminal, and leave it open:"
-          echo "      cd $copy && task runner:walkthrough"
-          echo "    The checks and the environments run on this computer. Rather on GitHub's? Then instead: cd $copy && task ci:runner:github"
+          echo "  1. Start Docker, if it is not running."
+          echo
+          echo "  2. Open a second terminal, start the runner, and leave it open:"
+          echo
+          echo "       $go && task runner:walkthrough"
+          echo
+          echo "     The checks and the environments then run on this computer. To use GitHub's computers instead:"
+          echo
+          echo "       $go && task ci:runner:github"
+          echo
+          echo "  3. Come back to this terminal, and check that GitHub can reach the runner:"
+          echo
+          echo "       $go && task ci:runner"
+          echo
+          echo "     Expect: the checks run on: your computer (self-hosted), and no warning"
+          echo
+          echo "  4. Choose how to play it."
+        else
+          echo "  1. Choose how to play it."
         fi
-        echo "  - In this terminal, to play it with Claude:"
-        echo "      cd $copy && claude"
-        echo "    and there: /walkthrough, or /walkthrough all, or /walkthrough all-gated to make the decisions yourself, in Linear"
-        echo "  - To type the commands yourself, go to step 0 in walkthrough/steps-by-hand.md"
-        echo "  - With Linear? Before step 0, in Claude: /mcp to log in, and /import-tickets. More in walkthrough/linear.md"
+        echo
+        echo "     With Claude:"
+        echo
+        echo "       $go && claude"
+        echo
+        echo "     Then type one of these:"
+        echo
+        echo "       /walkthrough             one step at a time"
+        echo "       /walkthrough all         every step, all decisions approved in advance"
+        echo "       /walkthrough all-gated   you make each decision in Linear"
+        echo
+        echo "     By hand: start at step 0 in walkthrough/steps-by-hand.md"
+        echo
+        echo "  Optional, with Linear: before step 0, type /mcp in Claude to log in, and then /import-tickets. More in walkthrough/linear.md"
 
   # The login of gh cannot delete a repo, and Claude uses it too. So this takes a token of its own, GH_DELETE_TOKEN in .env. Without one it
   # says what to click, and waits until that is done. guide/setup.md, "Log in to GitHub"

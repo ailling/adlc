@@ -36,9 +36,19 @@ You need the [tools](../guide/setup.md#1-install-the-tools), a [login for `gh`](
 ```bash
 # each prints a version: Python 3.12 or newer, Node.js 22.14 or newer
 git --version; gh --version; python3 --version; node --version; task --version
-# expect: Logged in to github.com. If not: gh auth login
+# expect: Logged in to github.com. If not: see below
 gh auth status
 ```
+
+**Not logged in?** This shows the link that [makes the token](../guide/setup.md#2-log-in-to-github), asks for it, and logs in `gh`:
+
+```bash
+# no folder adlc yet? First: git clone https://github.com/ailling/adlc.git && cd adlc
+# expect: Logged in to github.com
+task setup:env
+```
+
+It also asks for [a second token](../guide/setup.md#a-second-token-to-clear-up-optional), which is optional: with it, `task walkthrough:remove` deletes the old copy on GitHub for you. Press Enter to skip it.
 
 **With Linear?** That is optional. The first time, [set it up](linear.md) before you make the copy.
 
@@ -47,11 +57,11 @@ gh auth status
 In the folder `adlc`, the original:
 
 ```bash
-# no folder adlc yet? First: gh repo clone ailling/adlc && cd adlc && task setup
+# no folder adlc yet? First: git clone https://github.com/ailling/adlc.git && cd adlc && task setup
 task walkthrough:new
 ```
 
-It makes a private repo `adlc-walkthrough` on GitHub and a folder with the same name next to `adlc`, installs the tools and runs the tests. Expect `2 passed`, and then what to do next. If there is still an old copy, it offers to remove that first; it leaves Linear alone.
+It makes a private repo `adlc-walkthrough` on GitHub and a folder with the same name next to `adlc`, installs the tools and runs the tests. Expect `2 passed`, and then what to do next. If there is still an old copy, you choose: remove it, or keep it and go on. It leaves Linear alone.
 
 ### Choose where the checks run
 
@@ -60,7 +70,7 @@ GitHub starts checks on every pull request. They run on your own computer, which
 **On your own computer:** start Docker. Then open another terminal in the folder `adlc-walkthrough`, and leave it open for the whole story:
 
 ```bash
-# expect: Listening for Jobs. On macOS it also keeps the computer awake. Ctrl+C stops it
+# expect: Listening for Jobs. It also keeps the computer awake, if it can. Ctrl+C stops it
 task runner:walkthrough
 ```
 

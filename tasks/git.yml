@@ -37,7 +37,7 @@ tasks:
           elif [ -n "$folder" ] && [ "$folder" = "$first" ]; then keep="it is open in $folder"
           elif [ -n "$folder" ] && [ -z "$pull" ] && git rev-list --first-parent origin/main $(git rev-parse -q --verify origin/dev) | grep -qx "$commit"; then keep="just started: its worktree has no commits yet"
           elif [ -n "$folder" ] && [ -n "$(git -C "$folder" status --porcelain)" ]; then keep="its worktree has work that is not committed: $folder"
-          elif [ -n "$folder" ] && [ -n "$(find "$folder" -maxdepth 1 -name '.env*')" ]; then keep="its worktree has a .env file, which git would delete without asking: $folder"
+          elif [ -n "$folder" ] && [ -n "$(find "$folder" -maxdepth 1 -name '.env*' ! -name .env.template)" ]; then keep="its worktree has a .env file, which git would delete without asking: $folder"
           else
             case "$folder" in
               */worktree-agent1|*/worktree-agent2)

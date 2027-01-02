@@ -59,7 +59,19 @@ To upgrade Task later: `brew upgrade go-task` on macOS, `scripts/install-task.sh
 
 `gh` needs a *token*: a password for programs, with limited rights. Claude and the agents use the same login, so give it one that cannot delete a repository.
 
-**Make the token.** [This link](https://github.com/settings/tokens/new?description=ADLC%20Walkthrough&scopes=repo,workflow,read:org,gist,read:packages) opens a new *classic* token with the right boxes ticked. Choose a short expiry date, and tick nothing else:
+**With one command.** `task setup:env` makes the file `.env`, shows the links that make your tokens, asks for the tokens, checks them, and logs in `gh`:
+
+```bash
+# no folder adlc yet? This needs no login
+git clone https://github.com/ailling/adlc.git
+cd adlc
+# expect: Logged in to github.com
+task setup:env
+```
+
+You do not see a token while you paste it. Press Enter to skip one. You can run this again at any time: it keeps what is there, and asks only for what is missing or what GitHub refuses. You can also type the tokens in `.env` yourself, and then run it for the login.
+
+**The token.** [This link](https://github.com/settings/tokens/new?description=ADLC%20Walkthrough&scopes=repo,workflow,read:org,gist,read:packages) opens a new *classic* token with the right boxes ticked. Choose a short expiry date, and tick nothing else:
 
 | Scope | Why |
 |---|---|
@@ -71,7 +83,7 @@ To upgrade Task later: `brew upgrade go-task` on macOS, `scripts/install-task.sh
 
 Copy the token: GitHub shows it only once.
 
-**Give it to `gh`.** Run `gh auth login`, and answer:
+**Rather without `.env`?** Run `gh auth login`, and answer:
 
 | Question | Answer |
 |---|---|
@@ -88,18 +100,18 @@ Copy the token: GitHub shows it only once.
 gh auth status
 ```
 
-Does the token start with `gho_`? Then `gh` still uses an older login through the browser. Run `gh auth login` again.
+Does the token start with `gho_`? Then `gh` still uses an older login through the browser. Run `task setup:env` or `gh auth login` again.
 
 **Know what it can do.** This token can still merge, start deploys, and delete branches and tags, in every repo that you can write to. So it saves you from the worst mistake, not from all of them. With SSH, `git push` uses your key, and the scopes do not limit that.
 
-**Keep it safe.** Never put this token in a file in the repo or in a chat. `gh` keeps it in the password store of your computer, or in a plain text file on a Linux without one: `gh auth status` shows where. To change its rights, or replace a lost one, click its name on https://github.com/settings/tokens.
+**Keep it safe.** `.env` is the only file for this token: git ignores it, and Claude may not read it. Never put the token in another file or in a chat. `gh` keeps its login in the password store of your computer, or in a plain text file on a Linux without one: `gh auth status` shows where. To change its rights, or replace a lost one, click its name on https://github.com/settings/tokens.
 
 ### A second token, to clear up (optional)
 
-To play the walkthrough again, the old copy has to go: a repo and its Docker images. With a second token, `task walkthrough:new` and `task walkthrough:remove` delete them for you. Without it they tell you what to click, and wait.
+To play the walkthrough again from the start, the old copy has to go: a repo and its Docker images. With a second token, `task walkthrough:new` and `task walkthrough:remove` delete them for you. Without it they tell you what to click, and wait.
 
 1. Open [this link](https://github.com/settings/tokens/new?description=ADLC%20clear%20up&scopes=delete_repo,delete:packages,read:packages). It ticks `delete_repo`, `delete:packages` and `read:packages`, and nothing else. Choose a short expiry date.
-2. Put the token in the file `.env`, in the folder `adlc`, on a line of its own: `GH_DELETE_TOKEN=ghp_...`. Git ignores that file. Do not log in with this token, and do not give these rights to the first one.
+2. Run `task setup:env` in the folder `adlc`, and paste it when it asks for `GH_DELETE_TOKEN`. Do not log in with this token, and do not give these rights to the first one.
 
 Those two tasks only delete your copy `adlc-walkthrough`, and only after you type that name in a terminal. **The token itself can delete every repo of yours**, so keep it as safe as a password.
 
@@ -110,14 +122,15 @@ This repo is a *template*: GitHub copies its files into a new private repo of yo
 **To play the walkthrough**, run this in the folder where you keep your projects:
 
 ```bash
-gh repo clone ailling/adlc
+# skip the first line if you have the folder adlc already
+git clone https://github.com/ailling/adlc.git
 cd adlc
 task setup
 # expect: 2 passed, and then what to do next
 task walkthrough:new
 ```
 
-This makes the repo `adlc-walkthrough` and a folder with that name next to `adlc`, sets it up, and lets your own computer run its checks. For GitHub's computers, use `task walkthrough:new -- github`. Is there an old copy? Then it asks you before it deletes that one.
+This makes the repo `adlc-walkthrough` and a folder with that name next to `adlc`, sets it up, and lets your own computer run its checks. For GitHub's computers, use `task walkthrough:new -- github`. Is there an old copy? Then you choose: type its name to remove it, or press Enter to keep it and go on. So you can also run this again when it stopped halfway.
 
 **For work of your own**, make a copy with another name, because the walkthrough tasks delete `adlc-walkthrough`:
 

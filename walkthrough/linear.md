@@ -35,12 +35,13 @@ Every ticket belongs to a team, and the team's *identifier* is the first part of
 
 ## 2. Put its identifier in `.env`
 
-In the folder `adlc`, the original, make the file `.env` if it is not there. These settings can be in it:
+In the folder `adlc`, the original, make the file `.env` if it is not there: `task setup:env`. Add the lines for Linear yourself. These settings can be in it:
 
 | Line | What for | Needed? |
 |---|---|---|
 | `LINEAR_TEAM_KEY=ENG` | the names of the tickets | only if your team's identifier is not `APP` |
 | `LINEAR_API_KEY=lin_api_...` | [the board, and moving tickets at a deploy](#4-an-api-key-and-the-board) | yes |
+| `GH_TOKEN=ghp_...` | [logging in to GitHub](../guide/setup.md#2-log-in-to-github) | no; `gh auth login` works too |
 | `GH_DELETE_TOKEN=ghp_...` | [removing an old copy](../guide/setup.md#a-second-token-to-clear-up-optional) | no; without it you click |
 
 `task walkthrough:new` puts your identifier everywhere in the new copy: the guides, the tickets, the commands and the rule for commit messages. So you can paste every command as it is. A copy that you already have keeps its names.

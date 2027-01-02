@@ -36,18 +36,20 @@ The repository uses GitHub and Claude Code. The core concepts apply regardless o
 
 ## Initial Setup
 
-Start by [installing the tools and logging in to GitHub](guide/setup.md): git, the GitHub CLI, Python, Node.js, Task, Docker and Claude Code. Then clone this repository, install its dependencies, and verify that everything works:
+Start by [installing the tools](guide/setup.md#1-install-the-tools): git, the GitHub CLI, Python, Node.js, Task, Docker and Claude Code. Then clone this repository, log in to GitHub, install the dependencies, and verify that everything works:
 
 ```bash
-# expect: Logged in to github.com
-gh auth status
-gh repo clone ailling/adlc
+git clone https://github.com/ailling/adlc.git
 cd adlc
+# asks for your GitHub token and logs in. Expect: Logged in to github.com
+task setup:env
 # installs the Python and Node.js dependencies
 task setup
 # expect: 2 passed
 task test
 ```
+
+`task setup:env` displays the link to create [the token](guide/setup.md#2-log-in-to-github), and stores it in `.env`, which git ignores. It also asks for a second token, which is optional and allows `task walkthrough:remove` to delete your walkthrough copy on GitHub when you're done with it.
 
 To use project tracking, [set up Linear](walkthrough/linear.md) at this point. It's optional, and allows the tickets of the example to move across a board as their versions are deployed.
 

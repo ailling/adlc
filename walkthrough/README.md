@@ -9,7 +9,7 @@ You need git, the GitHub CLI `gh`, Python, Node.js and Task ([install them](../g
 Then, in the folder `adlc`:
 
 ```bash
-# makes your copy. Expect: 2 passed, and then what to do next. Is there an old copy? It clears that away, after asking you
+# makes your copy. Expect: 2 passed, and then what to do next. Is there an old copy? You choose: remove it, or keep it and go on
 task walkthrough:new
 ```
 

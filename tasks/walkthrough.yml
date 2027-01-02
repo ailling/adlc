@@ -2,7 +2,8 @@ version: '3'
 
 # Tasks that play the walkthrough. It all happens in one GitHub repo and one folder: adlc-walkthrough, your copy of the template.
 # The human works in that folder; each agent has a git worktree in it, worktree-agent1 and worktree-agent2, which git ignores.
-# Every setup task is safe to run again: it only makes what is missing. Only walkthrough:new, walkthrough:remove and linear:reset delete something, and they ask first.
+# Every setup task is safe to run again, and so is walkthrough:new: they only make what is missing. Only walkthrough:new, walkthrough:remove and linear:reset
+# delete something, and they ask first. walkthrough:new also goes on when you keep the old copy.
 
 vars:
   # app/backlog.txt at the start of the story
@@ -11,10 +12,32 @@ vars:
     💡 Excel export is an idea (APP-2).
     🐛 Null values show up as 'None' in reports (APP-3).
     🔥 Late records are dropped on ingest (APP-4).
+  # Sets $account, the name of your GitHub account. gh uses GH_TOKEN or GITHUB_TOKEN instead of your login when one is set, also when it comes
+  # from .env. GitHub refuses an old one, and then your login is used, here and in every command after this
+  LOGIN: |-
+    rejected=""
+    account="$(gh api user --jq .login 2>/dev/null)" || account=""
+    if [ -z "$account" ] && [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then
+      unset GH_TOKEN GITHUB_TOKEN
+      rejected=yes
+      account="$(gh api user --jq .login 2>/dev/null)" || account=""
+    fi
+    if [ -z "$account" ]; then
+      if [ -n "$rejected" ]; then echo "GitHub refuses the token in GH_TOKEN or GITHUB_TOKEN (from .env or your terminal), and your gh login does not work either."; fi
+      echo "gh cannot reach your GitHub account: run gh auth status, and see guide/setup.md, 'Log in to GitHub'. Nothing was changed"
+      exit 1
+    fi
 
 tasks:
+  # Only some tasks read .env. The steps that you type, and Claude, use the login of gh itself, so this also gives the token to gh
+  setup:env:
+    desc: "Make .env for your GitHub tokens, ask for the ones that are not in it yet, and log in gh (safe to run again: it keeps what is there)"
+    interactive: true  # it asks you something
+    cmds:
+      - "{{.PY}} scripts/setup_env.py"
+
   walkthrough:new:
-    desc: "Make a fresh copy of the template to play the walkthrough in, ../adlc-walkthrough. Clears away an old one first, after asking you. The checks run on this computer; on GitHub's with -- github"
+    desc: "Make a copy of the template to play the walkthrough in, ../adlc-walkthrough (safe to run again). Is there an old one? You choose: remove it, or keep it and go on. The checks run on this computer; on GitHub's with -- github"
     interactive: true  # it asks you something
     dotenv: ['.env']  # LINEAR_TEAM_KEY, see walkthrough/linear.md
     set: [errexit, nounset, pipefail]
@@ -25,34 +48,40 @@ tasks:
           echo "LINEAR_TEAM_KEY in .env has to be the identifier of your team in Linear, in capitals, such as APP. Nothing was changed"; exit 1
         fi
       - task: walkthrough:remove
+        vars: {OPTIONAL: 'yes'}  # you may keep the old copy
       - |
         linear="${LINEAR_API_KEY:-}"
         unset GH_DELETE_TOKEN LINEAR_API_KEY  # the tools that are installed below have no business with these
         key="${LINEAR_TEAM_KEY:-APP}"
+        {{.LOGIN}}
         template="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
-        repo="$(gh api user --jq .login)/adlc-walkthrough"
+        repo="$account/adlc-walkthrough"
         copy="$(dirname "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")")/adlc-walkthrough"
-        echo "making $repo, a private copy of $template"
-        gh repo create "$repo" --template "$template" --private >/dev/null
+        if gh api "repos/$repo" >/dev/null 2>&1; then echo "going on with $repo, which is there already"; else
+          echo "making $repo, a private copy of $template"
+          gh repo create "$repo" --template "$template" --private >/dev/null
+        fi
         # GitHub fills a new copy a moment after it has made it
         for i in $(seq 20); do if gh api "repos/$repo/contents/Taskfile.yml" >/dev/null 2>&1; then break; fi; sleep 2; done
         # the deploys of the copy move the tickets, so GitHub needs the key. It keeps it as a secret of this one repo, and shows it to nobody
         if [ -n "$linear" ]; then printf %s "$linear" | gh secret set LINEAR_API_KEY --repo "$repo" >/dev/null; echo "its deploys can move the tickets in Linear"; fi
-        gh repo clone "$repo" "$copy" -- -q
+        fresh=""
+        if [ ! -e "$copy" ]; then gh repo clone "$repo" "$copy" -- -q; fresh=yes; fi
         cd "$copy"
-        # the files say APP-1. Give the whole copy the ids of your own team, so that every command in the guide can still be pasted as it is
-        if [ "$key" != APP ]; then
-          git grep -lzw APP -- . ':!plans' ':!walkthrough/linear.md' | xargs -0 perl -pi -e "s/\\bADL\\b/$key/g"
+        # the files say APP-1. Give the whole copy the ids of your own team, so that every command in the guide can still be pasted as it is.
+        # Only in a new folder: in one that you kept, your own work can be in these files
+        if [ -n "$fresh" ] && [ "$key" != APP ] && git grep -qw APP -- . ':!plans' ':!walkthrough/linear.md'; then
+          git grep -lzw APP -- . ':!plans' ':!walkthrough/linear.md' | xargs -0 perl -pi -e "s/\\bAPP\\b/$key/g"
           git commit -qam "chore: use the ticket ids of the linear team $key"
           git push -q origin HEAD
           echo "the tickets are called $key-1 to $key-5"
         fi
-        if [ -d ../adlc-work-log ]; then cp -R ../adlc-work-log/. work-log/; echo "brought back the work logs from adlc-work-log"; fi
+        if [ -n "$fresh" ] && [ -d ../adlc-work-log ]; then cp -R ../adlc-work-log/. work-log/; echo "brought back the work logs from adlc-work-log"; fi
         echo "installing its tools, and testing it: about a minute"
         task setup >/dev/null
         task test
         # only on this computer do the environments stay up, so that you can open them
-        if [ "{{.CLI_ARGS}}" = github ]; then runner=""; else task setup:runner >/dev/null; task ci:runner:local >/dev/null; runner=yes; fi
+        if [ "{{.CLI_ARGS}}" = github ]; then task ci:runner:github >/dev/null; runner=""; else task setup:runner >/dev/null; task ci:runner:local >/dev/null; runner=yes; fi
         echo
         echo "Done. What you do now:"
         echo
@@ -78,13 +107,15 @@ tasks:
     cmds:
       - |
         stop() { echo "$1"; exit 1; }
+        optional="{{.OPTIONAL}}"  # walkthrough:new sets this: then you may also keep the copy, and go on
         main="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
         case "$(git remote get-url origin 2>/dev/null || true)" in
           */adlc|*/adlc.git) ;;
           *) stop "run this in the folder adlc, not in the copy: the copy is what goes away" ;;
         esac
         copy="$(dirname "$main")/adlc-walkthrough"
-        account="$(gh api user --jq .login)"
+        {{.LOGIN}}
+        if [ -n "$rejected" ]; then echo "GitHub refuses the token in GH_TOKEN or GITHUB_TOKEN (from .env or your terminal), so your gh login is used instead"; fi
         repo="$account/adlc-walkthrough"
         package="users/$account/packages/container/adlc-walkthrough"
         token="${GH_DELETE_TOKEN:-}"
@@ -102,7 +133,7 @@ tasks:
           yes)
             # GitHub also answers for a repo that you gave another name since then. That one is not ours
             made="$(gh api "repos/$repo" --jq '.full_name + " " + (.template_repository.name // "nothing")')"
-            if [ "$made" != "$repo adlc" ]; then stop "github.com/$repo is not a copy of the template adlc (GitHub says: $made). Nothing was deleted"; fi
+            if [ "$made" != "$repo adlc" ]; then stop "github.com/$repo is not a copy of the template adlc (GitHub says: $made). Nothing was deleted. Give that repo another name on GitHub, or delete it there, and run this again"; fi
             found="$found
           - on GitHub: the repo $repo, with its pull requests, issues and releases" ;;
           no) ;;
@@ -111,14 +142,12 @@ tasks:
         case "$has_images" in
           yes) found="$found
           - on GitHub: its Docker images" ;;
-          no) ;;
-          *) found="$found
-          - on GitHub: its Docker images, if there are any. Your login may not look" ;;
+          *) ;;  # no, or your login may not look: see below
         esac
         if [ -e "$copy" ]; then
           case "$(git -C "$copy" remote get-url origin 2>/dev/null || true)" in
             */adlc-walkthrough|*/adlc-walkthrough.git) ;;
-            *) stop "$copy is not a copy of the template. Nothing was deleted" ;;
+            *) stop "$copy is not a copy of the template. Nothing was deleted. Move that folder, or give it another name, and run this again" ;;
           esac
           changed="$(for f in "$copy" "$copy"/worktree-agent*; do if [ -d "$f" ]; then git -C "$f" status --porcelain; fi; done | wc -l | tr -d ' ')"
           found="$found
@@ -129,10 +158,39 @@ tasks:
         containers="$(docker ps -a --format '{{"{{"}}.Names{{"}}"}}' 2>/dev/null | grep -xE 'adlc-walkthrough-(integration|qa|uat|production)(-before)?' || true)"
         if [ -n "$containers" ]; then found="$found
           - here: its environments: $(echo $containers)"; fi
-        if [ -z "$found" ]; then echo "there is no old copy to remove"; exit 0; fi
+        # images that your login may not look for are no reason to ask something in walkthrough:new, when there is nothing else
+        case "$has_images" in yes|no) ;; *) if [ -n "$found" ] || [ -z "$optional" ]; then found="$found
+          - on GitHub: its Docker images, if there are any. Your login may not look"; fi ;; esac
+        if [ -z "$found" ]; then
+          if [ -z "$optional" ]; then echo "there is no old copy to remove"; fi
+          exit 0
+        fi
 
-        echo "This removes:$found"
-        echo
+        if [ -n "$optional" ]; then
+          echo "There is an old copy:$found"
+          echo
+          # a folder or a runner of a repo that is gone does not work with a new repo
+          stale=""
+          if [ "$has_repo" = no ]; then for f in "$copy" "$copy-runner"; do if [ -e "$f" ]; then stale="$stale $f"; fi; done; fi
+          if [ -n "$stale" ]; then
+            enter="stop"; kept="Nothing was deleted. The repo of this old copy is gone from GitHub, and a new copy needs its place: move or rename$stale, and run this again"
+          else
+            enter="keep it and go on"; kept="kept: the old copy"
+          fi
+          answer=""
+          if [ -t 0 ]; then
+            echo "Removing cannot be undone. Close Claude Code in that folder first."
+            printf 'Type adlc-walkthrough to remove all of it, or press Enter to %s: ' "$enter"
+            read -r answer || true
+          fi
+          if [ "$answer" != adlc-walkthrough ]; then
+            if [ -n "$stale" ]; then stop "$kept"; fi
+            echo "$kept"; exit 0
+          fi
+        else
+          echo "This removes:$found"
+          echo
+        fi
         if [ ! -t 0 ]; then stop "Nothing was deleted: only a person can say yes to this, in a terminal"; fi
         logs="$(ls "$copy/work-log" 2>/dev/null | grep -E '^[0-9]{4}-' || true)"
         keep=""
@@ -140,10 +198,12 @@ tasks:
           printf 'Its work logs (%s) go too. Keep them in %s? [y/N] ' "$(echo $logs)" "$(dirname "$main")/adlc-work-log"
           read -r keep
         fi
-        echo "It cannot be undone. Close Claude Code in that folder first."
-        printf 'Type adlc-walkthrough to go on: '
-        read -r answer
-        if [ "$answer" != adlc-walkthrough ]; then stop "Nothing was deleted"; fi
+        if [ -z "$optional" ]; then
+          echo "It cannot be undone. Close Claude Code in that folder first."
+          printf 'Type adlc-walkthrough to go on: '
+          read -r answer
+          if [ "$answer" != adlc-walkthrough ]; then stop "Nothing was deleted"; fi
+        fi
         case "$keep" in y*|Y*)
           mkdir -p "$copy/../adlc-work-log"
           for run in $logs; do cp -R "$copy/work-log/$run" "$copy/../adlc-work-log/"; done

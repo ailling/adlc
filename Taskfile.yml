@@ -52,9 +52,9 @@ tasks:
 
   # apart from task test, because the walkthrough counts the tests of the app
   test:scripts:
-    desc: "Run the tests of our own tools: how an answer in Linear is read, what the gate lets through, and starting over in Linear"
+    desc: "Run the tests of our own tools: how an answer in Linear is read, what the gate lets through, starting over in Linear, and making .env"
     cmds:
-      - "{{.PY}} -m pytest -q scripts/test_decisions.py scripts/test_linear.py"
+      - "{{.PY}} -m pytest -q scripts/test_decisions.py scripts/test_linear.py scripts/test_setup_env.py"
 
   test:report:
     desc: "Run the tests and print the report that task pr puts in a pull request: tests per kind, and the coverage"

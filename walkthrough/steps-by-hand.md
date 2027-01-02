@@ -103,21 +103,31 @@ Check:
 ```bash
 # each prints a version: Python 3.12 or newer, Node.js 22.14 or newer
 git --version; gh --version; python3 --version; node --version; task --version
-# expect: Logged in to github.com. If not: gh auth login
+# expect: Logged in to github.com. If not: see below
 gh auth status
 ```
+
+**Not logged in?** This shows the link that [makes the token](../guide/setup.md#2-log-in-to-github), asks for it, and logs in `gh`:
+
+```bash
+# no folder adlc yet? First: git clone https://github.com/ailling/adlc.git && cd adlc
+# expect: Logged in to github.com
+task setup:env
+```
+
+It also asks for [a second token](../guide/setup.md#a-second-token-to-clear-up-optional), which is optional: with it, `task walkthrough:remove` deletes the old copy on GitHub for you. Press Enter to skip it.
 
 ### Make the copy
 
 One command, in the folder `adlc`, the original:
 
 ```bash
-# no folder adlc yet? First: gh repo clone ailling/adlc && cd adlc && task setup
+# no folder adlc yet? First: git clone https://github.com/ailling/adlc.git && cd adlc && task setup
 task walkthrough:new
 ```
 
 - It makes a private repo `adlc-walkthrough` on GitHub, and a folder with the same name next to `adlc`. It installs the tools and runs the tests. Expect `2 passed`.
-- **Is there still an old copy?** Then it first does what `task walkthrough:remove` does, and asks you. It leaves Linear alone: see [clear up, or start over](#clear-up-or-start-over).
+- **Is there still an old copy?** Then you choose: type its name to remove it, as `task walkthrough:remove` does, or press Enter to keep it and go on. So you can also run this again when it stopped halfway. It leaves Linear alone: see [clear up, or start over](#clear-up-or-start-over).
 - **The checks run on your own computer** after this. Rather on GitHub's? `task walkthrough:new -- github`. See the next part.
 - **It ends with what you do next.**
 
@@ -132,7 +142,7 @@ GitHub runs checks on every pull request: on GitHub's computers, or on your own,
 **On your own computer:** start Docker, because the images and the environments need it. Then open **another terminal**, in the folder `adlc-walkthrough`, and leave it open for the whole story:
 
 ```bash
-# expect: Listening for Jobs. On macOS it also keeps the computer awake. Ctrl+C stops it
+# expect: Listening for Jobs. It also keeps the computer awake, if it can. Ctrl+C stops it
 task runner:walkthrough
 ```
 
